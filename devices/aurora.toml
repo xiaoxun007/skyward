@@ -73,12 +73,14 @@ probe = "http://connect.rom.miui.com/generate_204"
 server = "https://update.miui.com/updates/miotaV3.php"
 
 # The stock build the recovery is made on: the Chinese system's
-# OS3.0.308.0, whose full update package on the phone maker's own download
-# server holds the recovery partition the recovery is built on top of.
+# OS4.0.2.0, Android 17. Its recovery partition is kept in this repository
+# (stock/recovery.img) rather than taken out of a full update package,
+# since only that one partition is needed for this fork's single build.
+# Its SHA-256 is checked before the recovery is built on top of it.
 [stock]
-version = "OS3.0.308.0.WNACNXM"
-package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.308.0.WNACNXM/aurora-ota_full-OS3.0.308.0.WNACNXM-user-16.0-9fad950443.zip"
-recovery = "6baa25571871e7b177ed9c936857838aad21b5d9424e1244cd692ab6dae95c0a"
+version = "OS4.0.2.0.XNACNXM"
+package = "https://raw.githubusercontent.com/xiaoxun007/skyward/main/stock/recovery.img"
+recovery = "8bafbbffc91e451805780e0b30f7b367dac6ce19c6ecf873ed61bde28f1550c5"
 
 # qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the
 # motor's resonant frequency as the 17 Ultra's does; the click is made from

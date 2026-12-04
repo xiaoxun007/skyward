@@ -829,7 +829,10 @@ mod tests {
         ] {
             let stock = DeviceConfig::parse(text).unwrap().stock.expect("a stock build to build on");
             assert_eq!(stock.version, version);
-            assert!(stock.package.ends_with(".zip") && stock.package.contains(&format!("/{version}/")), "{}", stock.package);
+            // A fork may keep the stock recovery partition in the repository:
+            // its address then names an image rather than the full package.
+            let kept = stock.package.ends_with(".img");
+            assert!(kept || (stock.package.ends_with(".zip") && stock.package.contains(&format!("/{version}/"))), "{}", stock.package);
         }
     }
 
