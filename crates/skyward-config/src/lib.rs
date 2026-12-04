@@ -581,14 +581,8 @@ impl DeviceConfig {
         }
         if let Some(stock) = &cfg.stock {
             let name = stock.package.rsplit('/').next().unwrap_or_default();
-            // A fork may keep the stock recovery partition itself in the
-            // repository and build on it, rather than taking it out of the
-            // full update package: its address names the image, not the zip.
-            let kept = name.ends_with(".img");
             ensure!(
-                stock.package.starts_with("https://")
-                    && ((name.ends_with(".zip") && name.contains(&stock.version)) || kept)
-                    && !stock.version.is_empty(),
+                stock.package.starts_with("https://") && name.ends_with(".zip") && name.contains(&stock.version) && !stock.version.is_empty(),
                 "[stock] package: {} is not an HTTPS address of the full package of {}",
                 stock.package,
                 stock.version
@@ -829,10 +823,7 @@ mod tests {
         ] {
             let stock = DeviceConfig::parse(text).unwrap().stock.expect("a stock build to build on");
             assert_eq!(stock.version, version);
-            // A fork may keep the stock recovery partition in the repository:
-            // its address then names an image rather than the full package.
-            let kept = stock.package.ends_with(".img");
-            assert!(kept || (stock.package.ends_with(".zip") && stock.package.contains(&format!("/{version}/"))), "{}", stock.package);
+            assert!(stock.package.ends_with(".zip") && stock.package.contains(&format!("/{version}/")), "{}", stock.package);
         }
     }
 

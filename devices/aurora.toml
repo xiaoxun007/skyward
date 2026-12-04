@@ -73,13 +73,12 @@ probe = "http://connect.rom.miui.com/generate_204"
 server = "https://update.miui.com/updates/miotaV3.php"
 
 # The stock build the recovery is made on: the Chinese system's
-# OS4.0.2.0, Android 17. Its recovery partition is kept in this repository
-# (stock/recovery.img) rather than taken out of a full update package,
-# since only that one partition is needed for this fork's single build.
-# Its SHA-256 is checked before the recovery is built on top of it.
+# OS4.0.2.0 (Android 17), whose full update package on the phone maker's
+# own download server holds the recovery partition the recovery is built
+# on top of.
 [stock]
 version = "OS4.0.2.0.XNACNXM"
-package = "https://raw.githubusercontent.com/xiaoxun007/skyward/main/stock/recovery.img"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.2.0.XNACNXM/aurora-ota_full-OS4.0.2.0.XNACNXM-user-17.0-738eed61aa.zip"
 recovery = "8bafbbffc91e451805780e0b30f7b367dac6ce19c6ecf873ed61bde28f1550c5"
 
 # qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the
