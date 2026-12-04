@@ -8,15 +8,35 @@ pub mod modprobe;
 /// Where a module source's files are in the recovery: the vendor_boot
 /// ramdisk's modules under /lib/modules, the vendor_dlkm and vendor
 /// partitions where they are mounted, and the kernel's own modules in
-/// system_dlkm, which it also keeps in one folder.
+/// system_dlkm, either in the folder named for the running kernel or in one
+/// flattened folder.
 pub fn source_dir(source: &str) -> Result<PathBuf> {
+    if source == "system_dlkm" {
+        return Ok(system_dlkm_dir());
+    }
     Ok(PathBuf::from(match source {
         "vendor_boot" => "/lib/modules",
         "vendor_dlkm" => "/vendor_dlkm/lib/modules",
         "vendor" => "/vendor/lib/modules",
-        "system_dlkm" => "/system_dlkm/flatten/lib/modules",
         _ => bail!("unknown module source {source:?}"),
     }))
+}
+
+/// The kernel's own modules: the folder named for the running kernel when
+/// the phone keeps them per kernel version, as this phone does, and the
+/// flattened folder when it keeps them in one, as the 17 Ultra does.
+fn system_dlkm_dir() -> PathBuf {
+    let root = Path::new("/system_dlkm/lib/modules");
+    if let Ok(release) = fs::read_to_string("/proc/sys/kernel/osrelease") {
+        let dir = root.join(release.trim());
+        if dir.join("modules.dep").is_file() {
+            return dir;
+        }
+    }
+    if root.join("modules.dep").is_file() {
+        return root.to_path_buf();
+    }
+    PathBuf::from("/system_dlkm/flatten/lib/modules")
 }
 
 /// Load `names` (module names without `.ko`) with their dependencies. Each
