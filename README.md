@@ -4,6 +4,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
+> **This fork builds the recovery for one phone only: the Xiaomi 14 Ultra (aurora), on the stock build `OS4.0.2.0.XNACNXM` (Android 17).**
+> Nothing else is built from it — no other phone, no other build — and every release asset here comes from GitHub Actions on this fork. The work itself is upstream's ([kirklin/skyward](https://github.com/kirklin/skyward), GPL-3.0); this fork adds nothing but that one device's build.
+
 Skyward is a recovery written in Rust, from scratch.
 
 <p align="center">

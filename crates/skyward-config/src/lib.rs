@@ -581,8 +581,14 @@ impl DeviceConfig {
         }
         if let Some(stock) = &cfg.stock {
             let name = stock.package.rsplit('/').next().unwrap_or_default();
+            // A fork may keep the stock recovery partition itself in the
+            // repository and build on it, rather than taking it out of the
+            // full update package: its address names the image, not the zip.
+            let kept = name.ends_with(".img");
             ensure!(
-                stock.package.starts_with("https://") && name.ends_with(".zip") && name.contains(&stock.version) && !stock.version.is_empty(),
+                stock.package.starts_with("https://")
+                    && ((name.ends_with(".zip") && name.contains(&stock.version)) || kept)
+                    && !stock.version.is_empty(),
                 "[stock] package: {} is not an HTTPS address of the full package of {}",
                 stock.package,
                 stock.version
@@ -811,7 +817,7 @@ mod tests {
             (include_str!("../../../devices/socrates.toml"), "OS3.0.304.0.WMKCNXM"),
             (include_str!("../../../devices/houji.toml"), "OS3.0.307.0.WNCCNXM"),
             (include_str!("../../../devices/shennong.toml"), "OS3.0.309.0.WNBCNXM"),
-            (include_str!("../../../devices/aurora.toml"), "OS3.0.308.0.WNACNXM"),
+            (include_str!("../../../devices/aurora.toml"), "OS4.0.2.0.XNACNXM"),
             (include_str!("../../../devices/dada.toml"), "OS3.0.307.0.WOCCNXM"),
             (include_str!("../../../devices/haotian.toml"), "OS3.0.309.0.WOBCNXM"),
             (include_str!("../../../devices/xuanyuan.toml"), "OS3.0.314.0.WOACNXM"),

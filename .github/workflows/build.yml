@@ -97,12 +97,8 @@ jobs:
         env:
           DEVICE: ${{ inputs.device }}
         run: |
-          if [ -n "$DEVICE" ]; then
-            test -f "devices/$DEVICE.toml"
-            echo "devices=$(jq -nc --arg device "$DEVICE" '[$device]')" >> "$GITHUB_OUTPUT"
-          else
-            echo "devices=$(basename -s .toml devices/*.toml | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
-          fi
+          # This fork builds one phone: the Xiaomi 14 Ultra (aurora).
+          echo "devices=[\"aurora\"]" >> "$GITHUB_OUTPUT"
 
   recovery:
     name: Recovery for ${{ matrix.device }}
@@ -113,6 +109,8 @@ jobs:
       matrix:
         device: ${{ fromJSON(needs.devices.outputs.devices) }}
     steps:
+      # This fork keeps the phone's stock recovery partition in the
+      # repository, instead of taking it out of a full update package.
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -120,24 +118,13 @@ jobs:
           path: tools
       - name: Make the tools runnable
         run: chmod +x tools/skyward tools/skyward-pack
+      # The recovery is built on the stock partition kept in this
+      # repository, so only its version is read of the configuration.
       - name: Read the stock build the recovery is made on
         id: stock
-        run: tools/skyward-pack stock --config "devices/${{ matrix.device }}.toml" >> "$GITHUB_OUTPUT"
-      - name: Restore the stock recovery
-        id: cache
-        uses: actions/cache@v6
-        with:
-          path: stock/recovery.img
-          key: stock-recovery-${{ steps.stock.outputs.recovery }}
-      # Only what the recovery partition takes is read of the package,
-      # which is several gigabytes in all.
-      - name: Take the recovery partition out of the stock package
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: tools/skyward-pack stock --config "devices/${{ matrix.device }}.toml" --out stock/recovery.img
+        run: echo "version=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["stock"]["version"])' "devices/${{ matrix.device }}.toml")" >> "$GITHUB_OUTPUT"
       - name: Check the stock recovery
-        env:
-          RECOVERY: ${{ steps.stock.outputs.recovery }}
-        run: echo "$RECOVERY  stock/recovery.img" | sha256sum --check
+        run: echo "$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["stock"]["recovery"])' "devices/${{ matrix.device }}.toml")  stock/recovery.img" | sha256sum --check
       - name: Pack the recovery
         id: pack
         env:
@@ -196,7 +183,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           zips=()
-          for config in devices/*.toml; do
+          for config in devices/aurora.toml; do
             device=$(basename "$config" .toml)
             model=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["device"]["model"])' "$config")
             zip=$(ls images/skyward-"$GITHUB_REF_NAME"-"$device"-*.zip)

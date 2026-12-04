@@ -4,6 +4,9 @@
 
 [English](README.md) | 简体中文
 
+> **这个 fork 只为一台手机出 recovery：小米 14 Ultra（aurora），且只基于原厂 build `OS4.0.2.0.XNACNXM`（Android 17）。**
+> 不出其他机型、不出其他 build 的镜像；这里每个 Release 产物都由本 fork 的 GitHub Actions 编出来。代码本身来自上游 [kirklin/skyward](https://github.com/kirklin/skyward)（GPL-3.0），本 fork 除这一台设备的构建之外没有别的改动。
+
 Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 
 <p align="center">
