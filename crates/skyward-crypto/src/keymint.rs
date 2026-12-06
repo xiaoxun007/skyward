@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use skyward_binder::driver::{Binder, Handle};
 use skyward_binder::parcel::Parcel;
 use skyward_binder::{service, status};
+use std::time::Duration;
 
 /// The phone's own key service, the only thing that can use a key the
 /// hardware wrapped.
@@ -27,6 +28,12 @@ const KIND_BIGNUM: i32 = -2_147_483_648;
 const UPDATE: u32 = 2;
 const FINISH: u32 = 3;
 const ABORT: u32 = 4;
+
+/// How long the key service is given to answer before it is taken to be
+/// unreachable, on the calls that unwrap a key or run a decryption. Four
+/// seconds is longer than a service that can answer takes, and short enough
+/// that the page is not stuck behind one that cannot.
+const WAIT: Duration = Duration::from_secs(4);
 
 /// How long the nonce of an AES-GCM key is here.
 const NONCE_BYTES: usize = 12;
@@ -169,7 +176,7 @@ impl<'a> KeyMint<'a> {
     fn convert(&self, key: &[u8]) -> Result<Vec<u8>> {
         let mut call = Parcel::call(DEVICE);
         call.blob(key);
-        let reply = self.device.transact(CONVERT_STORAGE_KEY, &call).context("make a storage key for this start")?;
+        let reply = self.device.transact_within(CONVERT_STORAGE_KEY, &call, Some(WAIT)).context("make a storage key for this start")?;
         let mut read = reply.read();
         status::ok(&mut read).context("make a storage key for this start")?;
         read.blob().context("read the storage key")
@@ -269,7 +276,7 @@ impl<'a> KeyMint<'a> {
 
         // The decryption the service opens outlives the reply that named
         // it, so take a share of it before the reply's room goes back.
-        let reply = self.device.transact(BEGIN, &call).context("start a decryption")?;
+        let reply = self.device.transact_within(BEGIN, &call, Some(WAIT)).context("start a decryption")?;
         let mut read = reply.read();
         status::ok(&mut read).context("start a decryption")?;
         read.structure().context("read what the key service answered")?;
@@ -292,7 +299,7 @@ impl<'a> KeyMint<'a> {
         let mut call = Parcel::call(DEVICE);
         call.blob(key_blob);
         params(&mut call);
-        let reply = self.device.transact(UPGRADE_KEY, &call).context("renew the key")?;
+        let reply = self.device.transact_within(UPGRADE_KEY, &call, Some(WAIT)).context("renew the key")?;
         let mut read = reply.read();
         status::ok(&mut read).context("renew the key")?;
         read.blob().context("read the renewed key")
@@ -303,7 +310,7 @@ impl<'a> KeyMint<'a> {
         call.blob(input);
         call.none();
         call.none();
-        let reply = operation.transact(UPDATE, &call).context("feed the decryption")?;
+        let reply = operation.transact_within(UPDATE, &call, Some(WAIT)).context("feed the decryption")?;
         let mut read = reply.read();
         status::ok(&mut read).context("feed the decryption")?;
         read.blob().context("read what the decryption gave back")
@@ -316,14 +323,14 @@ impl<'a> KeyMint<'a> {
         call.none();
         call.none();
         call.opt_blob(None);
-        let reply = operation.transact(FINISH, &call).context("close the decryption")?;
+        let reply = operation.transact_within(FINISH, &call, Some(WAIT)).context("close the decryption")?;
         let mut read = reply.read();
         status::ok(&mut read).context("close the decryption, which is where a wrong key is refused")?;
         read.blob().context("read what the decryption ended with")
     }
 
     fn abort(&self, operation: &Handle) -> Result<()> {
-        let reply = operation.transact(ABORT, &Parcel::call(OPERATION)).context("drop the decryption")?;
+        let reply = operation.transact_within(ABORT, &Parcel::call(OPERATION), Some(WAIT)).context("drop the decryption")?;
         status::ok(&mut reply.read()).context("drop the decryption")
     }
 
