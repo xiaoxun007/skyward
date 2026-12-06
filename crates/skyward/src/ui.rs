@@ -488,20 +488,27 @@ fn find_backups(app: &mut App, storage: bool, usb: bool, now: u64) {
     app.set_backups(found);
 }
 
+/// Do `work` with `target`, a mount the runtime shows read-only, made
+/// writable for it and read-only again after: what `work` failed at is
+/// what is told when both did.
+fn while_writable<T>(target: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    mount::remount_writable(target, true)?;
+    let done = work();
+    let read_only = mount::remount_writable(target, false);
+    let out = done?;
+    read_only?;
+    Ok(out)
+}
+
 /// Delete the backup in `folder` of `place`; a USB drive, shown read-only,
 /// is made writable for it and read-only again after.
 fn delete_backup(place: Place, folder: &Path) -> Result<()> {
-    let drive = Path::new(USB_DRIVE);
+    let delete = || fs::remove_dir_all(folder).with_context(|| format!("delete {}", folder.display()));
     if place == Place::UsbDrive {
-        skyward_block::mount::remount_writable(drive, true)?;
+        while_writable(Path::new(USB_DRIVE), delete)
+    } else {
+        delete()
     }
-    let deleted = fs::remove_dir_all(folder).with_context(|| format!("delete {}", folder.display()));
-    if place == Place::UsbDrive {
-        let read_only = skyward_block::mount::remount_writable(drive, false);
-        deleted?;
-        return read_only;
-    }
-    deleted
 }
 
 /// How backing up or restoring ended, as its page tells it.
@@ -2664,12 +2671,23 @@ impl Pages<'_> {
             Effect::StopSkywardUpdate => self.skyward_updater.as_ref().context("Skyward is not being updated")?.stop(),
             // Logs that cannot be saved are the page's to report;
             // the recovery carries on.
-            Effect::ExportLogs { recovery, kernel, storage } => {
-                let into = match storage {
-                    true => Path::new(skyward_crypto::data::SDCARD).join(STORAGE_LOGS),
-                    false => PathBuf::from(TMP_LOGS),
+            Effect::ExportLogs { recovery, kernel, place } => {
+                let into = match place {
+                    Some(p) => in_place(p, STORAGE_LOGS),
+                    None => PathBuf::from(TMP_LOGS),
                 };
-                match export_logs(recovery, kernel, &into, self.app.state.zone()) {
+                let outcome = (|| -> Result<PathBuf> {
+                    match place {
+                        Some(Place::UsbDrive) => {
+                            let drive = Path::new(USB_DRIVE);
+                            let mounted = mount::is_mount_point(drive).with_context(|| format!("look at {}", drive.display()))?;
+                            ensure!(mounted, "no USB drive is mounted at {}", drive.display());
+                            while_writable(drive, || export_logs(recovery, kernel, &into, self.app.state.zone()))
+                        }
+                        _ => export_logs(recovery, kernel, &into, self.app.state.zone()),
+                    }
+                })();
+                match outcome {
                     Ok(folder) => self.app.report(&skyward_ui::fmt::exported(self.app.state.lang, &folder.display().to_string()), now),
                     Err(e) => self.app.report(&skyward_ui::fmt::export_failed(self.app.state.lang, &format!("{e:#}")), now),
                 }

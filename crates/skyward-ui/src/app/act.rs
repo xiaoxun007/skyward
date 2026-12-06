@@ -298,13 +298,27 @@ impl App {
                 self.refresh();
             }
             Action::ExportLogs => {
-                let ([recovery, kernel], storage) = (self.state.logs, self.state.logs_to == 1);
+                let [recovery, kernel] = self.state.logs;
+                let place = match self.state.logs_to {
+                    1 => Some(Place::Storage),
+                    2 => Some(Place::UsbDrive),
+                    _ => None,
+                };
+                let refused = match place {
+                    None => None,
+                    Some(p) if self.state.place_open(p) => None,
+                    Some(Place::Storage) => Some(DECRYPT_FIRST),
+                    Some(Place::UsbDrive) => Some(match &self.state.usb_drive {
+                        Some(UsbDrive::Unreadable(_)) => USB_DRIVE_UNREADABLE,
+                        _ => USB_DRIVE_WANTED,
+                    }),
+                };
                 if !recovery && !kernel {
                     self.say(l.pick(texts::toast::CHOOSE_LOGS), now);
-                } else if storage && !self.state.data.storage_open() {
-                    self.say(l.pick(DECRYPT_FIRST), now);
+                } else if let Some(why) = refused {
+                    self.say(l.pick(why), now);
                 } else {
-                    return vec![Effect::ExportLogs { recovery, kernel, storage }];
+                    return vec![Effect::ExportLogs { recovery, kernel, place }];
                 }
             }
             Action::PickSlot(slot) => {
