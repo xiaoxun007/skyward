@@ -68,6 +68,18 @@ libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://connect.rom.miui.com/generate_204"
 
+# The persist partition, which the phone mounts at /mnt/vendor/persist and
+# its own recovery leaves unmounted. The secure world keeps its own files
+# there, and the key service does not come up without them.
+[partitions]
+mounted = ["persist"]
+
+# What a backup of the baseband and EFS takes: the baseband's settings,
+# the phone's own identity, the sensors' calibration and the secure
+# world's files.
+[backup]
+efs = ["modemst1", "modemst2", "fsg", "fsc", "persist"]
+
 # The update server the stock updater of the Chinese system asks.
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"
