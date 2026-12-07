@@ -149,12 +149,13 @@ impl Terminal {
     /// asked to yet, and wait for it to say the chip is connected. It says
     /// so as it is asked or soon after, on whichever thread takes calls.
     fn start(&self, binder: &Binder) -> Result<()> {
-        {
-            let mut state = self.state();
-            if !state.started {
-                self.element(binder)?.init(self.told)?;
-                state.started = true;
-            }
+        let mut state = self.state();
+        // Ask the service to start again where it has not been asked yet,
+        // or where the chip has since dropped the connection. The wait
+        // below bounds each call; this does not retry across calls.
+        if !state.started || !self.connected.load(Ordering::SeqCst) {
+            self.element(binder)?.init(self.told)?;
+            state.started = true;
         }
         let until = Instant::now() + CONNECTS_IN;
         while !self.connected.load(Ordering::SeqCst) {
@@ -165,7 +166,13 @@ impl Terminal {
     }
 
     fn present(&self, binder: &Binder) -> bool {
-        self.element(binder).and_then(|e| e.present()).unwrap_or(false)
+        match self.element(binder).and_then(|e| e.present()) {
+            Ok(present) => present,
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("omapi: present on {} failed: {e:#}", self.name));
+                false
+            }
+        }
     }
 
     /// What the chip says of itself as it is powered up, where it is
@@ -185,7 +192,10 @@ impl Terminal {
             return Err(io("Secure Element is not connected"));
         }
         let element = self.element(binder).map_err(|e| io(format!("{e:#}")))?;
-        let send = |command: &[u8]| element.transmit(command).map_err(|e| io(format!("{e:#}")));
+        let send = |command: &[u8]| element.transmit(command).map_err(|e| {
+            let _ = skyward_sys::kmsg(&format!("omapi: transmit to {} failed: {e:#}", self.name));
+            io(format!("{e:#}"))
+        });
         let mut command = command.to_vec();
         let mut answer = send(&command)?;
         loop {
@@ -211,16 +221,29 @@ impl Terminal {
         }
         let element = self.element(binder).map_err(|e| io(format!("{e:#}")))?;
         let asked = name.unwrap_or_default();
+        let action = if logical { "open a logical channel" } else { "open the basic channel" };
         let opened = match logical {
             true => element.open_logical(asked, answers),
             false => element.open_basic(asked, answers).map(|answer| (BASIC, answer)),
         };
         let (number, answer) = match opened {
             Ok(opened) => opened,
-            Err(NotOpened::NoChannel) => return Ok(None),
-            Err(NotOpened::NoSuchApplet) => return Err(Refusal::service(NO_SUCH_ELEMENT_ERROR, "the secure element has no such applet")),
-            Err(NotOpened::Unsupported) => return Err(Refusal::unsupported("the secure element opens no channel this way")),
-            Err(NotOpened::Failed(why)) => return Err(io(why)),
+            Err(NotOpened::NoChannel) => {
+                let _ = skyward_sys::kmsg(&format!("omapi: {} on {}: no channel to spare", action, self.name));
+                return Ok(None);
+            }
+            Err(NotOpened::NoSuchApplet) => {
+                let _ = skyward_sys::kmsg(&format!("omapi: {} on {}: no such applet", action, self.name));
+                return Err(Refusal::service(NO_SUCH_ELEMENT_ERROR, "the secure element has no such applet"));
+            }
+            Err(NotOpened::Unsupported) => {
+                let _ = skyward_sys::kmsg(&format!("omapi: {} on {}: the secure element opens no channel this way", action, self.name));
+                return Err(Refusal::unsupported("the secure element opens no channel this way"));
+            }
+            Err(NotOpened::Failed(why)) => {
+                let _ = skyward_sys::kmsg(&format!("omapi: {} on {}: {why}", action, self.name));
+                return Err(io(why));
+            }
         };
         let channel = Arc::new(Channel {
             terminal: self.clone(),
