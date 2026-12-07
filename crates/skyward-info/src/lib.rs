@@ -446,8 +446,12 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         full: parse_opt(dir.join("charge_full"), "charge_full")?,
         voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
         // How quickly the charger charges: 0 normally, then fast, flash,
-        // turbo and super, which the stock SystemUI all counts quick.
-        quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),
+        // turbo and super, which the stock SystemUI all counts quick. Read
+        // only while it is charging, as the driver prints a line on every
+        // read.
+        quick: matches!(charge, Charge::Charging)
+            && parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?
+                .is_some_and(|k| (1..=4).contains(&k)),
         plugged,
     }))
 }
