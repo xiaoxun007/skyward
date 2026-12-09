@@ -44,6 +44,14 @@ fn io(e: impl std::fmt::Display) -> Refusal {
     Refusal::service(IO_ERROR, e.to_string())
 }
 
+/// Note in the kernel log what a program came to ask of `object`, by the
+/// number of the method and its name: a program that asks and then waits
+/// is seen asking, and one that waits without asking is seen not to.
+fn asked(object: &str, methods: &[&str], code: u32) {
+    let method = methods.get(code as usize).copied().filter(|m| !m.is_empty()).unwrap_or("a method this does not serve");
+    let _ = skyward_sys::kmsg(&format!("omapi: {object}.{method} ({code}) is asked by {}", skyward_binder::driver::caller_pid()));
+}
+
 fn refused(r: Refused) -> Refusal {
     match r {
         Refused::Malformed(why) => Refusal::illegal_argument(why),
@@ -307,6 +315,7 @@ impl Object<Binder> for Service {
         const GET_READERS: u32 = 1;
         const GET_READER: u32 = 2;
         const IS_NFC_EVENT_ALLOWED: u32 = 3;
+        asked("Service", &["", "getReaders", "getReader", "isNfcEventAllowed"], code);
         Ok(Some(match code {
             GET_READERS => {
                 let names: Vec<&str> = self.terminals.iter().map(|t| t.name.as_str()).collect();
@@ -355,6 +364,7 @@ impl Object<Binder> for Read {
         const OPEN_SESSION: u32 = 2;
         const CLOSE_SESSIONS: u32 = 3;
         const RESET: u32 = 4;
+        asked("Read", &["", "isSecureElementPresent", "openSession", "closeSessions", "reset"], code);
         let terminal = &self.terminal;
         Ok(Some(match code {
             IS_SECURE_ELEMENT_PRESENT => says(terminal.present(with)),
@@ -451,6 +461,7 @@ impl Object<Binder> for Session {
         const IS_CLOSED: u32 = 4;
         const OPEN_BASIC_CHANNEL: u32 = 5;
         const OPEN_LOGICAL_CHANNEL: u32 = 6;
+        asked("Session", &["", "getAtr", "close", "closeChannels", "isClosed", "openBasicChannel", "openLogicalChannel"], code);
         // A session is found again among its secure element's, to hand a
         // channel the session it belongs to.
         let whole = || self.terminal.state().sessions.iter().find(|s| std::ptr::eq(s.as_ref(), self)).cloned().ok_or_else(|| Refusal::illegal_state("Session is closed"));
@@ -566,6 +577,7 @@ impl Object<Binder> for Channel {
         const GET_SELECT_RESPONSE: u32 = 4;
         const TRANSMIT: u32 = 5;
         const SELECT_NEXT: u32 = 6;
+        asked("Channel", &["", "close", "isClosed", "isBasicChannel", "getSelectResponse", "transmit", "selectNext"], code);
         Ok(Some(match code {
             CLOSE => {
                 self.close(with);

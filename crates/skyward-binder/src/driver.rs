@@ -40,6 +40,18 @@ const TF_STATUS_CODE: u32 = 0x08;
 /// the object has none numbered so, or is not there.
 const UNKNOWN_TRANSACTION: i32 = -74;
 
+thread_local! {
+    /// The program whose call this thread is answering, as the driver said
+    /// it: what a program looks up of its own is told on its own thread.
+    static CALLING: std::cell::Cell<i32> = std::cell::Cell::new(0);
+}
+
+/// The program whose call this thread is answering, or zero where it
+/// answers none: what a program that comes to ask is called in the log.
+pub fn caller_pid() -> i32 {
+    CALLING.with(|calling| calling.get())
+}
+
 /// The most the driver says in one go that is read at a time; what does
 /// not fit comes the next time.
 const SAID_BYTES: usize = 256;
@@ -253,7 +265,12 @@ impl Binder {
             size => unsafe { std::slice::from_raw_parts(td.buffer as *const u8, size as usize) },
         };
         let answer = match &self.served {
-            Some(objects) => objects.answer(self, td.cookie, td.code, data),
+            Some(objects) => {
+                CALLING.set(td.sender_pid);
+                let answer = objects.answer(self, td.cookie, td.code, data);
+                CALLING.set(0);
+                answer
+            }
             None => Answer::Unknown,
         };
         waiting.tell(BC_FREE_BUFFER, &td.buffer.to_ne_bytes());

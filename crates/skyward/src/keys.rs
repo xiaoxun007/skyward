@@ -100,6 +100,23 @@ pub fn serves_elements(steps: &[Step]) -> bool {
 /// the node once the kernel has told it of the device.
 const NODE_MADE: Duration = Duration::from_secs(5);
 
+/// Say the boot is complete, which Android says and a recovery does not:
+/// the weaver the phone's own service comes from waits for it before it
+/// reaches a secure element through the element service, and a recovery
+/// that never says it leaves the weaver waiting out every ask.
+#[cfg(target_os = "android")]
+fn say_boot_is_complete() -> Result<()> {
+    match skyward_sys::set_prop("sys.boot_completed", "1") {
+        Ok(()) => skyward_sys::kmsg("sys.boot_completed is set, which a weaver may wait on"),
+        Err(e) => skyward_sys::kmsg(&format!("sys.boot_completed stays unset: {e:#}")),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn say_boot_is_complete() -> Result<()> {
+    Ok(())
+}
+
 /// Load the module of `driver` from the first of the `modules` folders
 /// that has it, wait for the node it makes, and give the node the owner
 /// and permissions the phone's own rules give it, which the secure
@@ -121,6 +138,10 @@ fn drive(driver: &Driver, modules: &[PathBuf]) -> Result<()> {
 /// secure element through it starts. Each program names every folder its
 /// libraries are looked for in.
 pub fn start(steps: &[Step], modules: &[PathBuf]) -> Result<()> {
+    // The weaver the phone's own service comes from waits for the boot to
+    // be said complete, which Android says and a recovery does not: it is
+    // said here, before anything that reaches a secure element starts.
+    say_boot_is_complete()?;
     for step in steps {
         match step {
             Step::Start(program) => crate::services::start(std::slice::from_ref(program.as_ref()), None)?,

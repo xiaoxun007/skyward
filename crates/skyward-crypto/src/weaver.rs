@@ -102,6 +102,40 @@ pub struct Weaver<'a> {
     device: skyward_binder::driver::Handle<'a>,
 }
 
+
+/// Where a weaver that did not answer is stuck: what the kernel says of
+/// every program whose command line names a weaver, and of its threads, so
+/// the log says whether it ever got as far as the driver.
+#[cfg(target_os = "android")]
+fn stuck() {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return };
+    let mut found = 0;
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+        let Ok(cmdline) = std::fs::read_to_string(entry.path().join("cmdline")) else { continue };
+        let line = cmdline.replace('\0', " ");
+        if !line.to_lowercase().contains("weaver") {
+            continue;
+        }
+        found += 1;
+        let fields: Vec<String> = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default().split_whitespace().map(str::to_string).collect();
+        let state = fields.get(2).map(String::as_str).unwrap_or("?");
+        let waiting = std::fs::read_to_string(entry.path().join("wchan")).unwrap_or_default();
+        let _ = skyward_sys::kmsg(&format!("weaver: {pid} ({}) is {state}, waiting on {}", line.trim(), waiting.trim()));
+        if let Ok(threads) = std::fs::read_dir(entry.path().join("task")) {
+            for thread in threads.flatten() {
+                let stat = std::fs::read_to_string(thread.path().join("stat")).unwrap_or_default();
+                let fields: Vec<&str> = stat.split_whitespace().collect();
+                let waiting = std::fs::read_to_string(thread.path().join("wchan")).unwrap_or_default();
+                let _ = skyward_sys::kmsg(&format!("weaver:   thread {} is {}, waiting on {}", thread.file_name().to_string_lossy(), fields.get(2).copied().unwrap_or("?"), waiting.trim()));
+            }
+        }
+    }
+    if found == 0 {
+        let _ = skyward_sys::kmsg("weaver: no program on the phone names a weaver");
+    }
+}
+
 #[cfg(target_os = "android")]
 impl<'a> Weaver<'a> {
     /// How long the weaver is given to answer before it is taken to be
@@ -122,10 +156,13 @@ impl<'a> Weaver<'a> {
     }
 
     pub fn config(&self) -> Result<Config> {
-        let reply = self
-            .device
-            .transact_within(GET_CONFIG, &ask_config(), Some(Weaver::WAIT))
-            .context("ask the weaver about itself")?;
+        let reply = match self.device.transact_within(GET_CONFIG, &ask_config(), Some(Weaver::WAIT)) {
+            Ok(reply) => reply,
+            Err(e) => {
+                stuck();
+                return Err(e).context("ask the weaver about itself");
+            }
+        };
         config(&mut reply.read())
     }
 
@@ -133,10 +170,13 @@ impl<'a> Weaver<'a> {
     /// the slot by the secure element, so this is not something to call
     /// twice over on a guess.
     pub fn read(&self, slot: u32, key: &[u8]) -> Result<Vec<u8>> {
-        let reply = self
-            .device
-            .transact_within(READ, &ask_value(slot, key), Some(Weaver::WAIT))
-            .with_context(|| format!("read slot {slot} of the weaver"))?;
+        let reply = match self.device.transact_within(READ, &ask_value(slot, key), Some(Weaver::WAIT)) {
+            Ok(reply) => reply,
+            Err(e) => {
+                stuck();
+                return Err(e).with_context(|| format!("read slot {slot} of the weaver"));
+            }
+        };
         value(&mut reply.read())
     }
 }
