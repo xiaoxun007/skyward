@@ -405,6 +405,7 @@ turn_on_note = "Если включено, обновления системы �
 cant_turn_on = "Не удалось включить Wi-Fi: {why}"
 turning_on_wlan = "Включение Wi-Fi"
 nearby = "Выберите сеть поблизости"
+saved = "Сохранённые сети Wi-Fi"
 refresh = "Обновить"
 looking = "Поиск сетей поблизости"
 add_network = "Добавить сеть"

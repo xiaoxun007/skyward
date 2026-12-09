@@ -396,6 +396,7 @@ turn_on_note = "開啟後，可連接 Wi-Fi 下載系統更新和 Skyward 新版
 cant_turn_on = "無法開啟 Wi-Fi：{why}"
 turning_on_wlan = "正在開啟 Wi-Fi"
 nearby = "選擇附近的 Wi-Fi 網路"
+saved = "已儲存的 Wi-Fi 網路"
 refresh = "重新整理"
 looking = "正在搜尋附近的 Wi-Fi 網路"
 add_network = "新增網路"

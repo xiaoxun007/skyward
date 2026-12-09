@@ -1,18 +1,22 @@
 //! The phone's WLAN inside the recovery, on a thread of its own: the driver
 //! brought up, the phone's own wpa_supplicant joining networks, and an
 //! address asked for over DHCP and kept. The screen is told how things
-//! stand each time that changes.
+//! stand each time that changes. The networks joined outlive the recovery,
+//! kept in a file of their own on /metadata.
 
+use crate::settings::{with_metadata, write_whole, FOLDER};
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
-use skyward_net::dhcp::{self, Kept, Lease};
+use skyward_net::dhcp::{self, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
 use skyward_net::supplicant::{self, Bss, Control, Event as Told, Security};
 use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
 use skyward_sys::worker::{self, Teller};
+use skyward_ui::wlan::Saved;
 use std::fs;
+use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
 use std::os::unix::fs::PermissionsExt;
@@ -63,7 +67,11 @@ pub enum Command {
     On,
     Off,
     Scan,
-    Join { ssid: Vec<u8>, name: String, security: Security, password: String },
+    /// Join the network `name`d `name`, protected `security`, with
+    /// `password`. `hidden` is what the file of networks keeps of one that
+    /// hides its name: a network joined again from there is scanned for by
+    /// name, as one the last scan did not see is.
+    Join { ssid: Vec<u8>, name: String, security: Security, password: String, hidden: bool },
     Leave,
 }
 
@@ -79,7 +87,7 @@ enum Inbox {
 
 enum Asked {
     Got(Lease),
-    Kept(Kept),
+    Kept(dhcp::Kept),
 }
 
 /// What the thread tells the screen: how the WLAN stands, or how fast data
@@ -257,10 +265,10 @@ impl Station {
                     }
                 }
             }
-            Command::Join { ssid, name, security, password } => {
+            Command::Join { ssid, name, security, password, hidden } => {
                 self.unaddress();
                 let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
-                if let Err(e) = self.join(&joined, &password) {
+                if let Err(e) = self.join(&joined, &password, hidden) {
                     let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
                     joined.stage = Stage::Failed;
                 }
@@ -350,13 +358,14 @@ impl Station {
         self.state.power = Power::Failed(format!("{e:#}"));
     }
 
-    fn join(&self, joined: &Joined, password: &str) -> Result<()> {
+    fn join(&self, joined: &Joined, password: &str, hidden: bool) -> Result<()> {
         let r = self.running.as_ref().context("the WLAN is off")?;
         r.control.order("REMOVE_NETWORK all")?;
         let id: u32 = r.control.ask("ADD_NETWORK")?.trim().parse().context("wpa_supplicant numbered the network with no number")?;
         // One the last scan did not see may hide its name, as one added by
-        // hand may.
-        let hidden = !r.found.iter().any(|b| b.ssid == joined.ssid);
+        // hand may, and one the file of networks keeps as hidden does: every
+        // one of them is scanned for by name.
+        let hidden = hidden || !r.found.iter().any(|b| b.ssid == joined.ssid);
         for c in supplicant::network_commands(id, &joined.ssid, joined.security, password, hidden)? {
             r.control.order(&c)?;
         }
@@ -447,14 +456,14 @@ impl Station {
         }
         r.asking = None;
         let lease = match answer {
-            Ok(Asked::Got(lease)) | Ok(Asked::Kept(Kept::Kept(lease))) => lease,
-            Ok(Asked::Kept(Kept::Unanswered)) => {
+            Ok(Asked::Got(lease)) | Ok(Asked::Kept(dhcp::Kept::Kept(lease))) => lease,
+            Ok(Asked::Kept(dhcp::Kept::Unanswered)) => {
                 if let Some(h) = &mut r.lease {
                     h.phase += 1;
                 }
                 return;
             }
-            Ok(Asked::Kept(Kept::Refused)) => {
+            Ok(Asked::Kept(dhcp::Kept::Refused)) => {
                 self.unaddress();
                 return self.ask_address();
             }
@@ -731,4 +740,63 @@ fn end(child: &mut Child, control: Option<&Control>) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// The file the networks joined are kept in, on /metadata: a file of its
+/// own, apart from the settings, so that the networks a phone joined stand
+/// whatever becomes of the settings' file. Each is kept with the password
+/// it was joined with, in the clear, as the settings keep what the pages
+/// hold.
+const NETWORKS: &str = "/metadata/skyward/wlan.json";
+/// What a write goes into first, to be moved over the file whole.
+const NETWORKS_WRITING: &str = "/metadata/skyward/wlan.json.new";
+
+/// What the file of networks holds, as a start finds it.
+pub(crate) enum Kept {
+    /// The networks it holds.
+    Saved(Saved),
+    /// No file yet: one is made when a network is first joined.
+    Nothing,
+    /// A file that does not read as networks, as one made by hand that
+    /// holds more than the recovery reads may not. Nothing is written over
+    /// it, so that what is there is not lost.
+    Unreadable,
+}
+
+/// What the file holds. A start goes on without the networks where it
+/// cannot be read, as with /metadata damaged, so why goes to the kernel
+/// log.
+pub(crate) fn read_saved() -> Result<Kept> {
+    match with_metadata(read_saved_file) {
+        Ok(kept) => Ok(kept),
+        Err(e) => {
+            skyward_sys::kmsg(&format!("the WLAN networks were not read: {e:#}"))?;
+            Ok(Kept::Unreadable)
+        }
+    }
+}
+
+fn read_saved_file() -> Result<Kept> {
+    match fs::read_to_string(NETWORKS) {
+        Ok(text) => match Saved::read(&text) {
+            Ok(saved) => Ok(Kept::Saved(saved)),
+            Err(e) => {
+                skyward_sys::kmsg(&format!("{NETWORKS} does not read as WLAN networks, and is not written over: {e:#}"))?;
+                Ok(Kept::Unreadable)
+            }
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Kept::Nothing),
+        Err(e) => Err(e).with_context(|| format!("read {NETWORKS}")),
+    }
+}
+
+/// Write `saved` whole, with /metadata writable only meanwhile.
+pub(crate) fn write_saved(saved: &Saved) -> Result<()> {
+    with_metadata(|| {
+        skyward_vab::metadata_writable(true)?;
+        let wrote = write_whole(FOLDER, NETWORKS_WRITING, NETWORKS, &saved.text());
+        let back = skyward_vab::metadata_writable(false);
+        wrote?;
+        back
+    })
 }

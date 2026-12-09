@@ -405,6 +405,7 @@ turn_on_note = "Коли ввімкнено, оновлення системи �
 cant_turn_on = "Не вдалося ввімкнути Wi-Fi: {why}"
 turning_on_wlan = "Увімкнення Wi-Fi"
 nearby = "Виберіть мережу поблизу"
+saved = "Збережені мережі Wi-Fi"
 refresh = "Оновити"
 looking = "Пошук мереж поблизу"
 add_network = "Додати мережу"

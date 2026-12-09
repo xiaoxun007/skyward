@@ -426,12 +426,38 @@ impl App {
                     Security::Enterprise => self.say(l.pick(texts::toast::ENTERPRISE_UNSUPPORTED), now),
                     s if s.password() => self.ask_password(network),
                     _ => {
+                        let password = Secret::default();
+                        self.state.joined_password = Some(password.clone());
                         return vec![Effect::JoinWlan {
                             ssid: network.ssid,
                             name: network.name,
                             security: network.security,
-                            password: Secret::default(),
+                            password,
                         }]
+                    }
+                }
+            }
+            // A network kept is joined with the password it was joined with
+            // at an earlier start, with none typed here.
+            Action::JoinSaved(i) => {
+                let Some(saved) = self.state.saved.wlan.get(i).cloned() else { return Vec::new() };
+                let w = self.state.wlan.as_ref().expect("networks show on a phone whose WLAN is brought up");
+                if w.joined.as_ref().is_some_and(|j| j.name == saved.ssid) {
+                    return self.act(Action::OpenJoined, now);
+                }
+                let (ssid, security) = (saved.ssid.clone(), saved.security);
+                let network = Network { ssid: ssid.as_bytes().to_vec(), name: ssid.clone(), signal: 0, frequency: 0, bands: Default::default(), security };
+                match security {
+                    Security::Wep => self.say(l.pick(texts::toast::WEP_UNSUPPORTED), now),
+                    Security::Enterprise => self.say(l.pick(texts::toast::ENTERPRISE_UNSUPPORTED), now),
+                    // A password the protection cannot take, as one kept
+                    // wrong may be, is typed afresh, and the one that joins
+                    // then takes the place of what is kept.
+                    s if refused(l, s, &saved.password.0).is_some() => self.ask_password(network),
+                    _ => {
+                        let password = saved.password;
+                        self.state.joined_password = Some(password.clone());
+                        return vec![Effect::JoinWlan { ssid: network.ssid, name: network.name, security, password }];
                     }
                 }
             }
@@ -668,6 +694,7 @@ impl App {
                         Some(why) => self.say(why, now),
                         None => {
                             let password = Secret(std::mem::take(&mut self.state.password));
+                            self.state.joined_password = Some(password.clone());
                             let mut fx = self.back(now);
                             fx.push(Effect::JoinWlan { ssid: network.ssid, name: network.name, security: network.security, password });
                             return fx;
@@ -698,6 +725,7 @@ impl App {
                                 true => Secret(std::mem::take(&mut self.state.password)),
                                 false => Secret::default(),
                             };
+                            self.state.joined_password = Some(password.clone());
                             let mut fx = self.back(now);
                             fx.push(Effect::JoinWlan { ssid: name.clone().into_bytes(), name, security, password });
                             return fx;

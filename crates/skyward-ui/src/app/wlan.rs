@@ -2,10 +2,13 @@
 //! adding one by hand, and what the status bar shows of the one joined.
 
 use super::*;
+use serde::{Deserialize, Serialize};
 
 /// A password typed, which what is printed of it leaves out: the recovery
-/// prints each effect the pages ask for.
-#[derive(Clone, Default, PartialEq, Eq)]
+/// prints each effect the pages ask for. One kept with a network between
+/// the starts is kept as it is written, as the password of the file of
+/// networks.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Secret(pub String);
 
 impl std::fmt::Debug for Secret {
@@ -88,6 +91,33 @@ impl App {
         self.state.layer = Layer::Letters;
         self.open(Screen::WlanPassword);
     }
+
+    /// The networks kept from the starts before, which the WLAN page lists
+    /// above those in range.
+    pub fn set_saved(&mut self, saved: Saved) {
+        self.state.saved = saved;
+        if self.screen() == Screen::Wlan {
+            self.refresh();
+        }
+    }
+
+    /// The network just joined, with the password it was joined with, kept
+    /// with the others: the networks saved, where that changes them, for
+    /// the runtime to write.
+    pub fn saved_joined(&mut self) -> Option<Saved> {
+        let password = self.state.joined_password.clone()?;
+        let w = self.state.wlan.as_ref()?;
+        let Some(Joined { name, security, stage: Joining::Connected(_), .. }) = w.joined.as_ref() else { return None };
+        let mut saved = self.state.saved.clone();
+        if !saved.remember(name, *security, &password.0) {
+            return None;
+        }
+        self.state.saved = saved.clone();
+        if self.screen() == Screen::Wlan {
+            self.refresh();
+        }
+        Some(saved)
+    }
 }
 
 #[cfg(test)]
@@ -95,6 +125,13 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
     use crate::color::over;
+    use crate::wlan::SavedNetwork;
+
+    /// A network the recovery joined at an earlier start, as the file kept
+    /// it.
+    fn saved(ssid: &str, security: Security, password: &str) -> SavedNetwork {
+        SavedNetwork { ssid: ssid.into(), security, password: Secret(password.into()), hidden: true }
+    }
 
     #[test]
     fn the_wlan_page_joins_a_network_with_its_password_and_leaves_it() {
@@ -330,5 +367,66 @@ mod tests {
         assert!(row.contains(round.x + round.w / 2.0, round.y + round.h / 2.0));
         assert_eq!(fr.hit(round.x + round.w / 2.0, round.y + round.h / 2.0).map(|h| h.action), Some(Action::NetworkDetails(1)));
         assert_eq!(fr.hit(row.x + row.w / 3.0, row.y + row.h / 2.0).map(|h| h.action), Some(Action::JoinNetwork(1)));
+    }
+
+    #[test]
+    fn a_network_saved_is_listed_and_joined_with_the_password_kept_for_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, networks: vec![network("Skyward-Open", -72, Security::Open)], joined: None });
+        app.set_saved(Saved { wlan: vec![saved("Skyward客厅", Security::Sae, "short")] });
+        app.act(Action::Open(Screen::Wlan), 0);
+        let join = Effect::JoinWlan {
+            ssid: "Skyward客厅".as_bytes().to_vec(),
+            name: "Skyward客厅".into(),
+            security: Security::Sae,
+            password: Secret("short".into()),
+        };
+        assert_eq!(tap(&mut app, &f, &i, Action::JoinSaved(0)), vec![join], "the password kept is the one joined with");
+        assert_eq!(app.screen(), Screen::Wlan, "the WLAN page shows how joining goes");
+        assert_eq!(app.state.joined_password, Some(Secret("short".into())));
+        // One joined already stands above the list, not among those saved.
+        app.set_wlan(joined("Skyward客厅", Joining::Joining));
+        assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::JoinSaved(0)));
+    }
+
+    #[test]
+    fn a_password_kept_that_the_protection_cannot_take_is_typed_afresh() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, networks: Vec::new(), joined: None });
+        app.set_saved(Saved { wlan: vec![saved("Skyward", Security::Psk, "short")] });
+        app.act(Action::Open(Screen::Wlan), 0);
+        assert!(tap(&mut app, &f, &i, Action::JoinSaved(0)).is_empty(), "five characters are no WPA2 password");
+        assert_eq!(app.screen(), Screen::WlanPassword);
+        assert_eq!(app.state.joining.as_ref().map(|n| n.name.as_str()), Some("Skyward"));
+        assert_eq!(app.state.password, "", "the page asks for one afresh");
+    }
+
+    #[test]
+    fn a_network_joined_is_kept_with_the_password_it_was_joined_with() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, networks: vec![network("Skyward", -34, Security::Psk)], joined: None });
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::JoinNetwork(0));
+        let type_in = |app: &mut App, text: &str| {
+            for ch in text.chars() {
+                tap(app, &f, &i, Action::Type(Cap::Char(ch)));
+            }
+        };
+        type_in(&mut app, "secret");
+        tap(&mut app, &f, &i, Action::Type(Cap::Show(Layer::Digits)));
+        type_in(&mut app, "12");
+        let join = Effect::JoinWlan { ssid: b"Skyward".to_vec(), name: "Skyward".into(), security: Security::Psk, password: Secret("secret12".into()) };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![join]);
+        assert_eq!(app.state.saved, Saved::default(), "nothing is kept while joining goes on");
+        app.set_wlan(joined("Skyward", Joining::WrongPassword));
+        assert!(app.saved_joined().is_none(), "a password refused is not kept");
+        app.set_wlan(connected("Skyward"));
+        let kept = app.saved_joined().expect("a network joined is kept");
+        assert_eq!(kept.wlan, vec![SavedNetwork { ssid: "Skyward".into(), security: Security::Psk, password: Secret("secret12".into()), hidden: false }]);
+        assert_eq!(app.state.saved, kept, "and stands on the WLAN page with it");
+        assert!(app.saved_joined().is_none(), "once");
     }
 }

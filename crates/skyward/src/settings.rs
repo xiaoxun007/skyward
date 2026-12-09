@@ -12,7 +12,8 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 const METADATA: &str = "/metadata";
-const FOLDER: &str = "/metadata/skyward";
+/// The folder on /metadata the recovery keeps its own files in.
+pub(crate) const FOLDER: &str = "/metadata/skyward";
 const FILE: &str = "/metadata/skyward/settings.json";
 /// What a write goes into first, to be moved over the file whole.
 const WRITING: &str = "/metadata/skyward/settings.json.new";
@@ -56,17 +57,27 @@ pub fn write(settings: &Settings) -> Result<()> {
 }
 
 fn write_file(settings: &Settings) -> Result<()> {
-    fs::create_dir_all(FOLDER).with_context(|| format!("make {FOLDER}"))?;
-    let mut file = File::create(WRITING).with_context(|| format!("make {WRITING}"))?;
-    file.write_all(settings.text().as_bytes()).with_context(|| format!("write {WRITING}"))?;
-    file.sync_all().with_context(|| format!("write {WRITING}"))?;
-    fs::rename(WRITING, FILE).with_context(|| format!("move {WRITING} over {FILE}"))?;
-    File::open(FOLDER).and_then(|folder| folder.sync_all()).with_context(|| format!("write {FOLDER}"))
+    write_whole(FOLDER, WRITING, FILE, &settings.text())
+}
+
+/// Write `text` whole into `file`: into the file `writing` beside it,
+/// flushed, then moved over it, so that a file is never left half written,
+/// and the folder made to hold either. The settings and the WLAN networks
+/// are written so.
+pub(crate) fn write_whole(folder: &str, writing: &str, file: &str, text: &str) -> Result<()> {
+    fs::create_dir_all(folder).with_context(|| format!("make {folder}"))?;
+    let mut held = File::create(writing).with_context(|| format!("make {writing}"))?;
+    held.write_all(text.as_bytes()).with_context(|| format!("write {writing}"))?;
+    held.sync_all().with_context(|| format!("write {writing}"))?;
+    fs::rename(writing, file).with_context(|| format!("move {writing} over {file}"))?;
+    File::open(folder).and_then(|folder| folder.sync_all()).with_context(|| format!("write {folder}"))
 }
 
 /// Do `work` on /metadata, mounted read-only for the moment where it is not
-/// mounted, as in fastboot, and taken away again after.
-fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+/// mounted, as in fastboot, and taken away again after. The files the
+/// recovery keeps there, the settings and the WLAN networks, are written
+/// through this.
+pub(crate) fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     let at = Path::new(METADATA);
     if mount::is_mount_point(at)? {
         return work();

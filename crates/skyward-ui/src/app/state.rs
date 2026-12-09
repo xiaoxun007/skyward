@@ -170,6 +170,14 @@ pub struct State {
     /// The WLAN, as the runtime last told it; none on a phone whose WLAN the
     /// recovery does not bring up.
     pub wlan: Option<Wlan>,
+    /// The networks the recovery joined at the starts before, and at this
+    /// one, which the WLAN page lists to join with no password typed.
+    pub saved: Saved,
+    /// The password the network being joined was asked for with, which what
+    /// is printed of it leaves out: kept to put into the networks saved once
+    /// the network is joined. One that takes none is joined with an empty
+    /// one, and saved so.
+    pub joined_password: Option<Secret>,
     /// The network the password page is for, and what is typed there.
     pub joining: Option<Network>,
     /// The network the details page is of, as it was found.
@@ -269,6 +277,8 @@ impl Default for State {
             part_work: None,
             update: Standing::None,
             wlan: None,
+            saved: Saved::default(),
+            joined_password: None,
             joining: None,
             details: None,
             adding: None,

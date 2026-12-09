@@ -22,6 +22,7 @@ pub mod term;
 pub(crate) mod texts;
 pub mod theme;
 pub mod widgets;
+pub mod wlan;
 
 pub use app::App;
 pub use canvas::Canvas;

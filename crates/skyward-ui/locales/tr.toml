@@ -399,6 +399,7 @@ turn_on_note = "Açıkken sistem güncellemeleri ve Skyward'ın yeni sürümleri
 cant_turn_on = "Wi-Fi açılamadı: {why}"
 turning_on_wlan = "Wi-Fi açılıyor"
 nearby = "Yakındaki bir ağı seçin"
+saved = "Kayıtlı Wi-Fi ağları"
 refresh = "Yenile"
 looking = "Yakındaki ağlar aranıyor"
 add_network = "Ağ ekle"

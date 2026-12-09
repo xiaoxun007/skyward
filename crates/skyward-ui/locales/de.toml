@@ -399,6 +399,7 @@ turn_on_note = "Wenn aktiviert, können Systemupdates und neue Versionen von Sky
 cant_turn_on = "WLAN konnte nicht eingeschaltet werden: {why}"
 turning_on_wlan = "WLAN wird eingeschaltet"
 nearby = "Netzwerk in der Nähe wählen"
+saved = "Gespeicherte WLAN-Netze"
 refresh = "Aktualisieren"
 looking = "Netzwerke in der Nähe werden gesucht"
 add_network = "Netzwerk hinzufügen"

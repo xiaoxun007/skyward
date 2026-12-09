@@ -399,6 +399,7 @@ turn_on_note = "Khi bật, có thể tải bản cập nhật hệ thống và p
 cant_turn_on = "Không bật được Wi-Fi: {why}"
 turning_on_wlan = "Đang bật Wi-Fi"
 nearby = "Chọn mạng ở gần"
+saved = "Mạng Wi-Fi đã lưu"
 refresh = "Làm mới"
 looking = "Đang tìm mạng ở gần"
 add_network = "Thêm mạng"

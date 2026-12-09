@@ -402,6 +402,7 @@ turn_on_note = "Si está activado, las actualizaciones del sistema y las nuevas 
 cant_turn_on = "No se pudo activar el Wi-Fi: {why}"
 turning_on_wlan = "Activando el Wi-Fi"
 nearby = "Elige una red cercana"
+saved = "Redes Wi-Fi guardadas"
 refresh = "Buscar de nuevo"
 looking = "Buscando redes cercanas"
 add_network = "Añadir red"

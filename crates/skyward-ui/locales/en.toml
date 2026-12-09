@@ -461,6 +461,7 @@ turn_on_note = "When on, system updates and new versions of Skyward can download
 cant_turn_on = "Couldn't turn on Wi-Fi: {why}"
 turning_on_wlan = "Turning on Wi-Fi"
 nearby = "Choose a nearby network"
+saved = "Saved WLAN"
 refresh = "Refresh"
 looking = "Looking for nearby networks"
 add_network = "Add network"

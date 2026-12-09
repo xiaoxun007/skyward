@@ -2,10 +2,16 @@
 //! how its answers and events read, and the connection they go over.
 
 use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// How a network is protected, as a scan finds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// How a network is protected, as a scan finds it. A network kept between
+/// the starts of the recovery is written as one of these names: `open`,
+/// `owe`, `psk`, `sae`, `both`, and the two the recovery does not join.
+/// The names are what the files hold, so one added takes a name of its own
+/// rather than another's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Security {
     Open,
     /// Enhanced Open: encrypted, and joined with no password.
@@ -16,7 +22,8 @@ pub enum Security {
     Psk,
     /// WPA3 with a password.
     Sae,
-    /// WPA2 and WPA3 both, with the one password.
+    /// WPA2 and WPA3 both, with the one password, kept as `both`.
+    #[serde(rename = "both")]
     PskSae,
     /// A login of each user's own, which the recovery does not join.
     Enterprise,
@@ -410,6 +417,19 @@ mod tests {
         assert!(network_commands(0, b"Skyward",Security::Wep, "12345", false).is_err());
         let hidden = network_commands(3, b"Skyward", Security::Open, "", true).unwrap();
         assert_eq!(hidden, ["SET_NETWORK 3 ssid 536b7977617264", "SET_NETWORK 3 scan_ssid 1", "SET_NETWORK 3 key_mgmt NONE"]);
+    }
+
+    #[test]
+    fn a_protection_is_kept_by_the_name_the_file_gives_it() {
+        let kept = [Security::Open, Security::Owe, Security::Wep, Security::Psk, Security::Sae, Security::PskSae, Security::Enterprise]
+            .map(|s| serde_json::to_string(&s).unwrap());
+        assert_eq!(
+            kept,
+            ["\"open\"", "\"owe\"", "\"wep\"", "\"psk\"", "\"sae\"", "\"both\"", "\"enterprise\""],
+            "WPA2 and WPA3 both is kept as `both`, and the others by their names"
+        );
+        assert_eq!(serde_json::from_str::<Security>("\"both\"").unwrap(), Security::PskSae);
+        assert!(serde_json::from_str::<Security>("\"psk_sae\"").is_err(), "no other name is read");
     }
 
     #[test]

@@ -18,6 +18,7 @@ use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
+use crate::wlan::SavedNetwork;
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
@@ -2490,6 +2491,38 @@ pub fn wlan(cx: &Ctx) -> Frame {
                 {
                     y = widgets::footnote(&mut c, t, f, y, &note);
                 }
+            }
+            // The networks kept from the starts before come above those in
+            // range, each joined with the password it was joined with then,
+            // typed here or not.
+            let kept: Vec<(usize, &SavedNetwork)> =
+                s.saved.wlan.iter().enumerate().filter(|(_, n)| w.joined.as_ref().is_none_or(|j| j.name != n.ssid)).collect();
+            if !kept.is_empty() {
+                y = widgets::section(&mut c, t, f, y, l.pick(texts::wlan::SAVED));
+                // The rows are those of the networks in range: a network kept
+                // that is in range shows its signal and band as there, and one
+                // that is not shows the lock alone.
+                let found: Vec<Option<&Network>> = kept.iter().map(|(_, n)| w.networks.iter().find(|f| f.name == n.ssid)).collect();
+                let tags: Vec<Option<String>> = found.iter().map(|f| f.and_then(|f| fmt::band_tag(f.bands))).collect();
+                let rows: Vec<Row> = kept
+                    .iter()
+                    .zip(&found)
+                    .zip(&tags)
+                    .map(|(((_, n), found), tag)| {
+                        let mut row = Row::new(&n.ssid).trail(Trail::Network { locked: locked(n.security) });
+                        if let Some(f) = found {
+                            row = row.fan(fmt::signal_level(f.signal));
+                        }
+                        match tag {
+                            Some(tag) => row.tag(tag),
+                            None => row,
+                        }
+                    })
+                    .collect();
+                let list = widgets::list(&mut c, t, f, y, &rows);
+                let picks: Vec<Action> = kept.iter().map(|(k, _)| Action::JoinSaved(*k)).collect();
+                out.extend(hits(&list.rows, &picks));
+                y = list.bottom;
             }
             let others: Vec<(usize, &Network)> =
                 w.networks.iter().enumerate().filter(|(_, n)| w.joined.as_ref().is_none_or(|j| j.ssid != n.ssid)).collect();

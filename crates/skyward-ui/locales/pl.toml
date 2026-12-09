@@ -405,6 +405,7 @@ turn_on_note = "Gdy włączone, aktualizacje systemu i nowe wersje Skyward możn
 cant_turn_on = "Nie udało się włączyć Wi-Fi: {why}"
 turning_on_wlan = "Włączanie Wi-Fi"
 nearby = "Wybierz sieć w pobliżu"
+saved = "Zapisane sieci Wi-Fi"
 refresh = "Odśwież"
 looking = "Szukanie sieci w pobliżu"
 add_network = "Dodaj sieć"

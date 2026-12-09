@@ -23,6 +23,7 @@ use crate::term::{self, Term, TermKey};
 use crate::texts;
 use crate::theme::Theme;
 use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
+use crate::wlan::Saved;
 use skyward_info::DeviceInfo;
 use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
 use skyward_net::download::{Failure, Progress};
@@ -351,6 +352,9 @@ pub enum Action {
     /// Join the network at this place in the list of those in range, or
     /// open the page of the one joined.
     JoinNetwork(usize),
+    /// Join the network at this place in the list of those saved, with the
+    /// password it was joined with at an earlier start.
+    JoinSaved(usize),
     /// Open the details of the network at this place in the list of those
     /// in range.
     NetworkDetails(usize),

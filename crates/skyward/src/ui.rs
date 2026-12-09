@@ -1045,6 +1045,11 @@ fn install_options(app: &App) -> Options {
 /// How often the WLAN page scans while it shows.
 const SCAN_EVERY: Duration = Duration::from_secs(10);
 
+/// How long the networks saved wait before they are written again, where
+/// writing them failed: a network just joined is not dropped for one failed
+/// write, and the folder is not written on every frame to fail again.
+const SAVED_EVERY: Duration = Duration::from_secs(10);
+
 fn wlan_worker(w: &Option<wlan::Worker>) -> Result<&wlan::Worker> {
     w.as_ref().context("the phone's WLAN is not brought up")
 }
@@ -1236,6 +1241,15 @@ struct Pages<'a> {
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
     scanned_at: Instant,
+    /// The networks saved, as they now stand, to go into their file once
+    /// /metadata is free: a network joined, or the place made afresh.
+    wlan_due: Option<skyward_ui::wlan::Saved>,
+    /// Whether the file of networks may be written: not while it does not
+    /// read as networks, whose contents are not written over.
+    wlan_writable: bool,
+    /// When the networks were last tried to be written and failed to be,
+    /// which they are tried again a while after rather than on every frame.
+    wlan_tried: Option<Instant>,
     /// Asking the update server, and downloading the full package.
     checker: Option<updates::Worker>,
     downloader: Option<updates::Worker>,
@@ -1453,6 +1467,9 @@ impl<'a> Pages<'a> {
             servers: Arc::new(Mutex::new(Vec::new())),
             wlan: None,
             scanned_at: Instant::now(),
+            wlan_due: None,
+            wlan_writable: false,
+            wlan_tried: None,
             checker: None,
             downloader: None,
             skyward_checker: None,
@@ -1573,6 +1590,18 @@ impl<'a> Pages<'a> {
         // libraries the supplicant does not start, and the WLAN page says why.
         if let Some(w) = &cfg.wlan {
             self.app.state.wlan = Some(Wlan::default());
+            // The networks joined at the starts before are listed to join
+            // again with no password typed. A file that does not read as
+            // networks is left as it is, so that what it holds is not lost
+            // to the first network joined here.
+            match wlan::read_saved()? {
+                wlan::Kept::Saved(saved) => {
+                    self.app.set_saved(saved);
+                    self.wlan_writable = true;
+                }
+                wlan::Kept::Nothing => self.wlan_writable = true,
+                wlan::Kept::Unreadable => self.wlan_writable = false,
+            }
             let modules = cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect::<Result<Vec<_>>>()?;
             let libraries = secure::libraries().unwrap_or_else(|e| {
                 let _ = skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"));
@@ -1639,6 +1668,7 @@ impl<'a> Pages<'a> {
         self.systems_told(now)?;
         self.wlan_told()?;
         self.keep_settings(now)?;
+        self.keep_wlan()?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
         self.decrypt_told(now)?;
@@ -2034,10 +2064,11 @@ impl Pages<'_> {
             }
         }
         // Erasing all data makes /metadata afresh, and the settings with it
-        // are written there again.
+        // are written there again, as are the WLAN networks.
         if erased {
             self.eraser = None;
             self.keeper.remade();
+            self.wlan_remade();
         }
         Ok(())
     }
@@ -2121,10 +2152,11 @@ impl Pages<'_> {
             }
         }
         // Work on whole partitions may have erased or made afresh the one
-        // the settings are kept on.
+        // the settings are kept on, and the WLAN networks with them.
         if parted {
             self.part_worker = None;
             self.keeper.remade();
+            self.wlan_remade();
         }
         Ok(())
     }
@@ -2235,6 +2267,11 @@ impl Pages<'_> {
                 self.app.set_traffic(t);
             }
         }
+        // A network just joined, with the password it was joined with, is
+        // kept for the next start to join again with none typed.
+        if let Some(saved) = self.app.saved_joined() {
+            self.wlan_due = Some(saved);
+        }
         let wlan_on = self.app.state.wlan.as_ref().is_some_and(|w| w.power == WlanPower::On);
         if self.app.screen() == Screen::Wlan && wlan_on && self.scanned_at.elapsed() >= SCAN_EVERY {
             self.scanned_at = Instant::now();
@@ -2243,19 +2280,57 @@ impl Pages<'_> {
         Ok(())
     }
 
-    /// Settings changed go into their file a moment after the last change,
-    /// while nothing else has /metadata: not in fastboot, whose fastbootd
-    /// may, nor while an install, a merge, erasing, a backup or work on
-    /// whole partitions is under way.
-    fn keep_settings(&mut self, now: u64) -> Result<()> {
-        let metadata_busy = self.fastboot
+    /// The networks saved go into their file, once /metadata is free, whole
+    /// as the settings go into theirs. A write that fails leaves them to be
+    /// written again a while after, so that a network just joined is not
+    /// dropped for it.
+    fn keep_wlan(&mut self) -> Result<()> {
+        if !self.metadata_free() || !self.wlan_writable || self.wlan_tried.is_some_and(|at| at.elapsed() < SAVED_EVERY) {
+            return Ok(());
+        }
+        let Some(due) = self.wlan_due.take() else { return Ok(()) };
+        match wlan::write_saved(&due) {
+            Ok(()) => {
+                self.wlan_tried = None;
+                skyward_sys::kmsg(&format!("{} WLAN networks are kept to join again", due.wlan.len()))?;
+            }
+            Err(e) => {
+                self.wlan_due = Some(due);
+                self.wlan_tried = Some(Instant::now());
+                skyward_sys::kmsg(&format!("the WLAN networks were not kept: {e:#}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The place /metadata is kept may have been made afresh, as erasing all
+    /// data makes it: the networks kept at the starts before are written
+    /// there again, as the settings are.
+    fn wlan_remade(&mut self) {
+        self.wlan_writable = true;
+        self.wlan_tried = None;
+        if !self.app.state.saved.wlan.is_empty() {
+            self.wlan_due = Some(self.app.state.saved.clone());
+        }
+    }
+
+    /// Whether /metadata may be written now: not in fastboot, whose
+    /// fastbootd may hold it, nor while an install, a merge, erasing, a
+    /// backup or work on whole partitions is under way.
+    fn metadata_free(&self) -> bool {
+        !(self.fastboot
             || self.installer.is_some()
             || self.merger.is_some()
             || self.eraser.is_some()
             || self.backuper.is_some()
             || self.part_worker.is_some()
-            || self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
-        if !metadata_busy
+            || self.systems_worker.as_ref().is_some_and(systems::Worker::busy))
+    }
+
+    /// Settings changed go into their file a moment after the last change,
+    /// while nothing else has /metadata.
+    fn keep_settings(&mut self, now: u64) -> Result<()> {
+        if self.metadata_free()
             && let Some(due) = self.keeper.due(self.app.settings(), now)
         {
             match settings::write(&due) {
@@ -2645,7 +2720,11 @@ impl Pages<'_> {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Scan);
             }
             Effect::JoinWlan { ssid, name, security, password } => {
-                wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0 })
+                // A network the file of networks keeps as hidden is scanned
+                // for by name, as the WLAN does with one the last scan did
+                // not see.
+                let hidden = self.app.state.saved.wlan.iter().any(|n| n.ssid == name && n.security == security && n.hidden);
+                wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0, hidden })
             }
             Effect::LeaveWlan => wlan_worker(&self.wlan)?.send(wlan::Command::Leave),
             Effect::CheckUpdate => self.check_update()?,
