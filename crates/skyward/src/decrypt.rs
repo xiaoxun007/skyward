@@ -36,7 +36,10 @@ impl Decryptor {
             tell.tell(match job {
                 Job::Open => Ended::Opened(with_data_keys(data::open_without_credential)),
                 Job::Unlock { closed, user, credential } => {
-                    Ended::Unlocked(with_key_service(|service| data::unlock(service, &closed, user, &credential)))
+                    let _ = skyward_sys::kmsg(&format!("open the user's files: the credential of user {user} is taken, opening the files"));
+                    let ended = with_key_service(|service| data::unlock(service, &closed, user, &credential));
+                    let _ = skyward_sys::kmsg(&format!("open the user's files: {} after the key service answered", if ended.is_ok() { "opened" } else { "did not open" }));
+                    Ended::Unlocked(ended)
                 }
             });
         })?;
@@ -58,8 +61,10 @@ impl Decryptor {
 /// why it failed in words for the page.
 pub fn with_key_service<T>(work: impl FnOnce(&KeyMint) -> Result<T>) -> Result<T, String> {
     let done = (|| {
+        let _ = skyward_sys::kmsg("open the user's files: reaching the key service");
         let binder = Binder::open()?;
         let service = KeyMint::open(&binder)?;
+        let _ = skyward_sys::kmsg("open the user's files: the key service is reachable");
         work(&service)
     })();
     done.map_err(|e| format!("{e:#}"))

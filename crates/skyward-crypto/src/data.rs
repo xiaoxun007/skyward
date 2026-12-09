@@ -19,6 +19,7 @@ use skyward_block::fsck::Checked;
 use skyward_block::fstab::Entry;
 use skyward_block::{dm, mount};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Where the data partition is mounted, and the name its decrypted form is
 /// given among the device-mapper's devices.
@@ -479,6 +480,34 @@ fn made_up_credential(service: &KeyMint, user: u32, id: &str, owner: Option<&Tok
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
 
+/// Say in the kernel log what is being done to open the files: a recovery
+/// has nowhere else to say it, and the host has no kernel log.
+#[cfg(target_os = "android")]
+fn noted(what: &str) {
+    let _ = skyward_sys::kmsg(what);
+}
+
+#[cfg(not(target_os = "android"))]
+fn noted(_what: &str) {}
+
+/// Do `work`, saying in the kernel log that it has begun and how long it
+/// took once it has ended: a stage that never says it ended is the one the
+/// worker over the files is stuck in.
+fn staged<T>(what: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    noted(&format!("opening the files: {what} begins"));
+    let began = Instant::now();
+    let done = work();
+    noted(&format!(
+        "opening the files: {what} ended after {:.1}s, {}",
+        began.elapsed().as_secs_f64(),
+        match &done {
+            Ok(_) => "opened".to_string(),
+            Err(e) => format!("and did not: {e:#}"),
+        }
+    ));
+    done
+}
+
 /// Let in the key for a user's own files, and give the note the secure
 /// world wrote for the secret behind their credential, which is what the
 /// keys the phone keeps for them are guarded by. `credential` is what the
@@ -486,11 +515,13 @@ const TAG_BYTES: usize = 16;
 /// none, and a user the phone made one up for needs `owner`, the note the
 /// owner's own secret gave. The owner's files open, their shared storage
 /// shows at /sdcard.
+
 fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owner: Option<&Token>) -> Result<Note> {
-    let protector = protector(user)?;
+    noted(&format!("opening the files of user {user}"));
+    let protector = staged("read what holds the files closed", || protector(user))?;
     let stretched = match &protector.lock {
         Some(lock) => {
-            let typed = match made_up_credential(service, user, &protector.id, owner)? {
+            let typed = match staged("ask whether the phone made up a credential", || made_up_credential(service, user, &protector.id, owner))? {
                 Some(made_up) => made_up,
                 None => credential
                     .with_context(|| format!("user {user} has set a screen lock, and their files do not open without it"))?
@@ -505,10 +536,11 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
         // the secret is bound to only for the right one. The key holding
         // the secret is then guarded by nothing else.
         (Bound::Weaver(slot), _) => {
-            let binder = Binder::open()?;
-            let weaver = Weaver::open(&binder)?;
-            let key = crate::user::weaver_key(&stretched, weaver.config()?.key_bytes)?;
-            let value = weaver.read(*slot, &key)?;
+            let binder = staged("open the driver for the weaver", || Binder::open())?;
+            let weaver = staged("reach the weaver", || Weaver::open(&binder))?;
+            let key_bytes = staged("ask the weaver about itself", || Ok(weaver.config()?.key_bytes))?;
+            let key = crate::user::weaver_key(&stretched, key_bytes)?;
+            let value = staged(&format!("read the weaver's slot {slot}"), || weaver.read(*slot, &key))?;
             (crate::user::weaver_protector_secret(&stretched, &value), None)
         }
         // The key holding this user's secret is guarded by the screen lock,
@@ -525,15 +557,15 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
         }
         (Bound::Secdiscardable(secdiscardable), None) => (crate::user::protector_secret(&stretched, secdiscardable), None),
     };
-    let held = crate::keystore2::key_blob(Path::new(crate::keystore2::DATABASE), &protector.key_alias())?;
+    let held = staged("read the key holding the files closed", || crate::keystore2::key_blob(Path::new(crate::keystore2::DATABASE), &protector.key_alias()))?;
     let content = crate::user::content(&protector.blob)?;
     if content.len() < NONCE_BYTES + TAG_BYTES {
         anyhow::bail!("the user's blob is too short to hold anything");
     }
     let (nonce, body) = content.split_at(NONCE_BYTES);
-    let inner = service
-        .gcm_decrypt(&held, &[], nonce, body, note.as_ref())
-        .context("open what the secure world holds the user's blob closed with")?;
+    let inner = staged("open what the secure world holds the files closed with", || {
+        service.gcm_decrypt(&held, &[], nonce, body, note.as_ref()).context("open what the secure world holds the user's blob closed with")
+    })?;
     let synthetic_password = crate::user::open_inner(&secret, &inner)?;
     let file_secret = crate::user::file_secret(&synthetic_password);
 
