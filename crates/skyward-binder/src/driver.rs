@@ -43,7 +43,7 @@ const UNKNOWN_TRANSACTION: i32 = -74;
 thread_local! {
     /// The program whose call this thread is answering, as the driver said
     /// it: what a program looks up of its own is told on its own thread.
-    static CALLING: std::cell::Cell<i32> = std::cell::Cell::new(0);
+    static CALLING: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
 }
 
 /// The program whose call this thread is answering, or zero where it
