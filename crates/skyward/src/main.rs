@@ -588,6 +588,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if found.as_deref().is_ok_and(keys::serves_elements) {
         registering.push(skyward_omapi::SERVICE.to_string());
     }
+    // The weaver is served by the recovery where the phone's own is one
+    // whose applet answers nothing on the logical channels, and registers
+    // under the name the phone's own would have.
+    if found.as_deref().is_ok_and(keys::serves_weaver) {
+        registering.push(keys::WEAVER.to_string());
+    }
     registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside

@@ -50,6 +50,7 @@ fn names(steps: &[Step]) -> Vec<&str> {
             Step::Start(started) => started.service.path.rsplit('/').next().unwrap(),
             Step::Drive(driver) => driver.module,
             Step::ServeElements => "(the secure element service)",
+            Step::ServeWeaver => "(the weaver on the basic channel)",
         })
         .collect()
 }
@@ -119,7 +120,9 @@ fn builds(codename: &str, partition: &str) -> Vec<String> {
 /// recovery asks, whichever build of the hardware the phone is: the odm
 /// partition's description is the one named after the phone where it has
 /// one, and the vendor partition's any of those it carries. A phone with a
-/// weaver starts what the weaver goes through before it, and one whose
+/// weaver starts what the weaver goes through before it — or, where the
+/// weaver is NXP's and its applet answers nothing on the logical channels,
+/// is served by the recovery on the basic channel — and one whose
 /// weaver is NXP's, whose secure element is in its NFC controller, loads
 /// the controller's driver right before the secure element's own service,
 /// which opens the node the driver makes; no other phone loads a driver.
@@ -161,11 +164,16 @@ fn every_phone_names_one_program_for_each_service() {
             assert_eq!(steps, first, "{codename} does the same as the build {build:?} of its hardware as any other");
         }
         let steps = names(first);
-        if let Some(weaver) = steps.iter().position(|name| name.contains("weaver-service")) {
+        // The weaver of NXP's is served by the recovery itself, so the
+        // steps name the service it keeps rather than the phone's program
+        // for it.
+        const SERVED: &str = "(the weaver on the basic channel)";
+        if let Some(weaver) = steps.iter().position(|name| name.contains("weaver-service") || *name == SERVED) {
             assert!(weaver > 0 && (steps[weaver - 1].contains("secure_element") || steps[weaver - 1] == "(the secure element service)"), "{codename}: {steps:?}");
         }
         let drivers: Vec<(usize, &Driver)> = first.iter().enumerate().filter_map(|(at, step)| if let Step::Drive(driver) = step { Some((at, driver)) } else { None }).collect();
-        match steps.iter().any(|name| name.ends_with("weaver-service.nxp-qti")) {
+        let nxp = steps.iter().any(|name| name.ends_with("weaver-service.nxp-qti") || *name == SERVED);
+        match nxp {
             true => {
                 let [(at, driver)] = drivers[..] else { panic!("{codename} loads one driver: {steps:?}") };
                 assert_eq!(*driver, Driver { module: "nxp-nci", node: "/dev/nq-nci" }, "{codename}");

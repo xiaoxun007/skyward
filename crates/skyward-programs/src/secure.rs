@@ -150,6 +150,10 @@ pub enum Step {
     /// Serve Android's secure element service, with a reader for each
     /// secure element whose own service has registered by then.
     ServeElements,
+    /// Serve the weaver on the basic channel of the phone's secure
+    /// element, where the phone's own weaver is one whose applet answers
+    /// nothing on the logical channels OMAPI hands it.
+    ServeWeaver,
 }
 
 /// What a program is ready with.
@@ -246,14 +250,16 @@ pub fn programs(steps: &[Step]) -> Vec<&Started> {
         .iter()
         .filter_map(|step| match step {
             Step::Start(started) => Some(started.as_ref()),
-            Step::Drive(_) | Step::ServeElements => None,
+            Step::Drive(_) | Step::ServeElements | Step::ServeWeaver => None,
         })
         .collect()
 }
 
 /// What starting the weaver takes: the driver of the chip its secure
 /// element is in, what it reaches the secure element through, and then the
-/// weaver itself.
+/// weaver itself — except for NXP's, whose applet answers nothing on the
+/// logical channels OMAPI hands it, so the recovery serves the weaver
+/// itself on the basic channel and leaves the phone's own service out.
 fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     let program = behind(phone, "the weaver", WEAVER, |file| file.contains("weaver-service"))?;
@@ -268,6 +274,7 @@ fn weaver(phone: &Phone) -> Result<Vec<Step>> {
                 .find(|s| s.described.kind == Kind::Aidl && format!("{}.{}", s.described.package, s.described.interface) == *interface)
                 .with_context(|| format!("{} goes through {interface}, which the phone does not describe", program.path))?;
             out.push(Step::Start(Box::new(element(phone, &own.described.name())?)));
+            out.push(Step::Start(Box::new(started(phone, program, Ready::Service(WEAVER.into()), besides(phone, program, WEAVER, |_| false)))));
         }
         Through::ElementService => {
             ensure!(described(phone, Kind::Aidl, ELEMENT_SERVICE).is_some(), "{} goes through {ELEMENT_SERVICE}, which the phone does not describe", program.path);
@@ -285,12 +292,21 @@ fn weaver(phone: &Phone) -> Result<Vec<Step>> {
                     out.push(Step::Start(Box::new(started)));
                 }
             }
-            out.push(Step::ServeElements);
+            // The weaver of NXP's takes its slots on the basic channel of
+            // its secure element, which the recovery serves itself: its
+            // applet answers nothing on the logical channels Android's own
+            // service hands it. The two are kept apart, as both ask the
+            // element to start and one's asking undoes the other's.
+            if file.ends_with(".nxp-qti") {
+                out.push(Step::ServeWeaver);
+            } else {
+                out.push(Step::ServeElements);
+                let mut weaver = started(phone, program, Ready::Service(WEAVER.into()), besides(phone, program, WEAVER, |_| false));
+                weaver.anew = true;
+                out.push(Step::Start(Box::new(weaver)));
+            }
         }
     }
-    let mut weaver = started(phone, program, Ready::Service(WEAVER.into()), besides(phone, program, WEAVER, |_| false));
-    weaver.anew = *through == Through::ElementService;
-    out.push(Step::Start(Box::new(weaver)));
     Ok(out)
 }
 

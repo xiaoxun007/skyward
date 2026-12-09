@@ -95,6 +95,15 @@ pub fn serves_elements(steps: &[Step]) -> bool {
     steps.contains(&Step::ServeElements)
 }
 
+/// The name the recovery's own weaver registers under, which is the one
+/// the phone's own weaver registers under.
+pub const WEAVER: &str = "android.hardware.weaver.IWeaver/default";
+
+/// Whether the recovery serves the weaver itself among `steps`.
+pub fn serves_weaver(steps: &[Step]) -> bool {
+    steps.contains(&Step::ServeWeaver)
+}
+
 /// How long a driver may take to have its node made once its module is
 /// loaded: it makes its device as it takes its chip up, and ueventd makes
 /// the node once the kernel has told it of the device.
@@ -150,6 +159,10 @@ pub fn start(steps: &[Step], modules: &[PathBuf]) -> Result<()> {
                 let readers = skyward_omapi::start()?;
                 skyward_sys::kmsg(&format!("{} is served, with a reader for each of {} secure elements: {}", skyward_omapi::SERVICE, readers.len(), readers.join(", ")))?;
             }
+            Step::ServeWeaver => {
+                skyward_omapi::start_weaver()?;
+                skyward_sys::kmsg("android.hardware.weaver.IWeaver/default is served on the basic channel of the phone's secure element")?;
+            }
         }
     }
     Ok(())
@@ -167,6 +180,10 @@ pub fn describe(steps: &[Step]) -> Vec<String> {
             }
             Step::ServeElements => {
                 lines.push(format!("serve {}", skyward_omapi::SERVICE));
+                continue;
+            }
+            Step::ServeWeaver => {
+                lines.push("serve android.hardware.weaver.IWeaver/default on the basic channel of the phone's secure element".to_string());
                 continue;
             }
         };
