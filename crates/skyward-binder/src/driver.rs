@@ -11,7 +11,7 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The driver every program on the phone reaches its neighbours through.
 const DEVICE: &str = "/dev/binder";
@@ -203,12 +203,19 @@ impl Binder {
         let mut waiting = Waiting { words: write, replies: Vec::new() };
         let mut said = [0u8; SAID_BYTES];
         let mut sent = false;
+        // The wait is counted from the call alone, not from each time the
+        // driver says something short of the answer: what a service takes
+        // to answer is given `timeout` once, however many times it is
+        // heard from meanwhile.
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
         loop {
             // The call itself is handed over whatever the wait: the driver
             // does not block while there is nothing for it to wait on. Only
             // the wait for the answer is held to `timeout`.
-            if sent && waiting.words.is_empty() && let Some(timeout) = timeout {
-                wait_readable(self.file.as_raw_fd(), timeout)
+            if sent && waiting.words.is_empty() && let (Some(timeout), Some(deadline)) = (timeout, deadline) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                ensure!(!left.is_zero(), "wait {timeout:?} for the answer to method {code}: the service answered nothing within {timeout:?}");
+                wait_readable(self.file.as_raw_fd(), left)
                     .with_context(|| format!("wait {timeout:?} for the answer to method {code}"))?;
             }
             let heard = self.exchange(&mut waiting, &mut said).context("send a call")?;
