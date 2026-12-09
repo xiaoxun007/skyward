@@ -515,7 +515,6 @@ fn staged<T>(what: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
 /// none, and a user the phone made one up for needs `owner`, the note the
 /// owner's own secret gave. The owner's files open, their shared storage
 /// shows at /sdcard.
-
 fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owner: Option<&Token>) -> Result<Note> {
     noted(&format!("opening the files of user {user}"));
     let protector = staged("read what holds the files closed", || protector(user))?;
@@ -536,7 +535,7 @@ fn open_user_files(service: &KeyMint, user: u32, credential: Option<&[u8]>, owne
         // the secret is bound to only for the right one. The key holding
         // the secret is then guarded by nothing else.
         (Bound::Weaver(slot), _) => {
-            let binder = staged("open the driver for the weaver", || Binder::open())?;
+            let binder = staged("open the driver for the weaver", Binder::open)?;
             let weaver = staged("reach the weaver", || Weaver::open(&binder))?;
             let key_bytes = staged("ask the weaver about itself", || Ok(weaver.config()?.key_bytes))?;
             let key = crate::user::weaver_key(&stretched, key_bytes)?;
